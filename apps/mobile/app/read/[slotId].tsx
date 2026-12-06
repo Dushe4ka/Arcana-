@@ -180,11 +180,12 @@ export default function ReadingScreen() {
     [cameraPan, cameraZoom, dip, flash, pulse, shake],
   );
 
-  // Before the first line of a chapter everything it shows and plays is downloaded, so
-  // characters appear on their own line and music starts with the scene.
+  // Before the first line, what the next ~20 lines and choices show and play is downloaded,
+  // so characters appear on their own line and music starts with the scene; the rest of
+  // the chapter keeps downloading in the background while the player reads.
   const [preparing, setPreparing] = useState<{ done: number; total: number; canSkip: boolean } | null>(null);
   const skipPreparing = useRef<(() => void) | null>(null);
-  const prepare = useCallback(async (chapterId: string | null) => {
+  const prepare = useCallback(async (chapterId: string | null, fromNodeId: string | null) => {
     if (!chapterId || isChapterPrepared(chapterId)) return;
     setPreparing({ done: 0, total: 0, canSkip: false });
     const allowSkip = setTimeout(() => setPreparing((p) => (p ? { ...p, canSkip: true } : p)), 5000);
@@ -195,7 +196,7 @@ export default function ReadingScreen() {
     });
     try {
       await Promise.race([
-        preloadChapter(chapterId, (done, total) => setPreparing((p) => (p ? { ...p, done, total } : p))),
+        preloadChapter(chapterId, fromNodeId, (done, total) => setPreparing((p) => (p ? { ...p, done, total } : p))),
         skipped,
       ]);
     } catch {
@@ -211,7 +212,7 @@ export default function ReadingScreen() {
     setError(null);
     try {
       const first = await apiRequest<PlayView>(`/play/save-slots/${slotId}`);
-      await prepare(first.saveSlot.chapterId);
+      await prepare(first.saveSlot.chapterId, "nodeId" in first ? first.nodeId : null);
       present(first);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Не удалось загрузить сцену");
@@ -566,7 +567,7 @@ export default function ReadingScreen() {
                 body: JSON.stringify({ slotIndex: view.saveSlot.slotIndex }),
               });
               refreshWallet();
-              await prepare(next.saveSlot.chapterId);
+              await prepare(next.saveSlot.chapterId, "nodeId" in next ? next.nodeId : null);
               router.replace(`/read/${next.saveSlot.id}`);
               present(next);
             } catch (err) {

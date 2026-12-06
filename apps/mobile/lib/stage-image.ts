@@ -26,9 +26,10 @@ export function loadExpoImage(): ExpoImageModule | null {
   return expoImageModule;
 }
 
-/** Downloads a picture and, with `expo-image`, also keeps it decoded in memory, so the
- * line that shows it draws it at once. */
-export function prefetchImage(url: string): Promise<unknown> {
+/** Downloads a picture. With `expo-image` it is also kept decoded in memory
+ * (`"memory-disk"`), so the line that shows it draws it at once; `"disk"` only saves the
+ * file - for pictures further ahead, so a whole chapter does not sit decoded in memory. */
+export function prefetchImage(url: string, cache: "memory-disk" | "disk" = "memory-disk"): Promise<unknown> {
   const expo = loadExpoImage();
-  return expo ? expo.Image.prefetch(url, "memory-disk") : RNImage.prefetch(url);
+  return expo ? expo.Image.prefetch(url, cache) : RNImage.prefetch(url);
 }

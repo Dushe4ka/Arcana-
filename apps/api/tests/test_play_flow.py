@@ -535,3 +535,49 @@ async def test_chapter_assets_list_the_live_versions_pictures_and_sounds(
     body = r.json()
     assert sorted(body["images"]) == ["bg/ruins.jpg", "cg/fire.jpg", "s/sad.png", "s/toga_sad.png"]
     assert sorted(body["audio"]) == ["fx/thunder.mp3", "m/theme.mp3"]
+
+
+async def test_chapter_assets_come_in_reading_order_with_the_next_lines_marked_soon(
+    api, client, make_user, make_chapter, db_session
+):
+    from app.services.play_service import SOON_STEPS
+
+    chapter = await make_chapter()
+    b = StoryBuilder(db_session, chapter)
+    # A choice right away: each branch is a long run of lines with its own background.
+    choice = await b.node("CHOICE", prompt={"ru": "куда?"})
+    branches = {}
+    for name in ("left", "right"):
+        lines = [
+            await b.say(f"{name} {i}", backgroundImageUrl=f"bg/{name}{i}.jpg") for i in range(SOON_STEPS + 5)
+        ]
+        for line, following in zip(lines, lines[1:], strict=False):
+            await b.link(line, following)
+        await b.option(choice, name, lines[0])
+        branches[name] = lines
+    await b.entry(choice)
+
+    api.as_user(await make_user("order@example.com"))
+    body = (await client.get(f"/api/play/chapters/{chapter.id}/assets", headers=api.headers)).json()
+
+    # The choice is step 1, so the soon part ends with line SOON_STEPS - 2 of every branch.
+    soon = set(body["soon"]["images"])
+    for name in ("left", "right"):
+        assert f"bg/{name}0.jpg" in soon
+        assert f"bg/{name}{SOON_STEPS - 2}.jpg" in soon
+        assert f"bg/{name}{SOON_STEPS - 1}.jpg" not in soon
+    # The full list is ordered by when it is needed: both branches' first lines come first.
+    assert set(body["images"][:2]) == {"bg/left0.jpg", "bg/right0.jpg"}
+    assert set(body["images"][-2:]) == {f"bg/left{SOON_STEPS + 4}.jpg", f"bg/right{SOON_STEPS + 4}.jpg"}
+    assert len(body["images"]) == 2 * (SOON_STEPS + 5)
+
+    # Resuming midway: counting starts at that line; what lies behind it comes last.
+    middle = branches["left"][10]
+    body = (
+        await client.get(f"/api/play/chapters/{chapter.id}/assets?from={middle.id}", headers=api.headers)
+    ).json()
+    assert body["images"][0] == "bg/left10.jpg"
+    assert "bg/left0.jpg" not in body["soon"]["images"]
+    assert "bg/right0.jpg" not in body["soon"]["images"]
+    assert f"bg/left{SOON_STEPS + 4}.jpg" in body["soon"]["images"]
+    assert len(body["images"]) == 2 * (SOON_STEPS + 5)

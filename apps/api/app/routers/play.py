@@ -93,11 +93,13 @@ async def get_history(
 @router.get("/chapters/{chapter_id}/assets")
 async def chapter_assets(
     chapter_id: str,
+    from_node_id: str | None = Query(None, alias="from"),
     user: AuthenticatedUser = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """Pictures and sounds of the chapter's live version, for downloading before reading."""
-    return await play_service.chapter_assets(db, chapter_id, role=user.role)
+    """Pictures and sounds of the chapter's live version in reading order from `from` (a node
+    id; the chapter's entry by default). `soon` is what the next lines need before reading."""
+    return await play_service.chapter_assets(db, chapter_id, role=user.role, from_node_id=from_node_id)
 
 
 @router.post("/chapters/{chapter_id}/start")

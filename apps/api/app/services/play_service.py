@@ -22,6 +22,8 @@ Slot state (`SaveSlot.state`, JSONB):
     }
 """
 
+import heapq
+
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -125,36 +127,94 @@ async def start_chapter(
     return await _view(db, user_id, slot, graph, rest, box, outcome)
 
 
-async def chapter_assets(db: AsyncSession, chapter_id: str, role: str = "PLAYER") -> dict:
-    """Every picture and sound the live version of a chapter can show or play, so the
-    reader can download them all before the first line instead of on the line that needs
-    them. Sprites cover every outfit variant of each expression used, because which outfit
-    a player wears is only known while playing."""
-    chapter, _ = await _get_playable_chapter(db, chapter_id, role)
-    nodes = await db.scalars(
+# How many lines and choices ahead of the reader are downloaded before reading starts; the
+# rest of the chapter keeps downloading in the background while the player reads.
+SOON_STEPS = 20
+
+
+def _published_successors(node: PublishedNode) -> list[str]:
+    """Jump targets of a frozen node, read straight from its stored JSON."""
+    data = node.data or {}
+    node_type = getattr(node.type, "value", node.type)
+    if node_type == "CHOICE":
+        targets = [o.get("nextNodeId") for o in node.options or []]
+    elif node_type == "CONDITION":
+        targets = [data.get("thenNodeId"), data.get("elseNodeId")]
+    else:
+        targets = [data.get("nextNodeId")]
+    return [str(t) for t in targets if t]
+
+
+def _reading_order(nodes: dict[str, PublishedNode], start: str) -> list[tuple[int, PublishedNode]]:
+    """Every node with the number of lines and choices the player passes to reach it from
+    `start` down the shortest branch (conditions and effects cost nothing - the player never
+    sees them), nearest first. Nodes not reachable from `start` (earlier in the chapter, when
+    resuming midway) come last: they are only needed after a rollback or a restart."""
+    distance: dict[str, int] = {}
+    heap: list[tuple[int, str]] = [(0, start)]
+    while heap:
+        before, node_id = heapq.heappop(heap)
+        node = nodes.get(node_id)
+        if node is None or node_id in distance:
+            continue
+        shown = getattr(node.type, "value", node.type) in ("DIALOGUE", "CHOICE")
+        steps = before + (1 if shown else 0)
+        distance[node_id] = steps
+        for target in _published_successors(node):
+            if target not in distance:
+                heapq.heappush(heap, (steps, target))
+    unreachable = max(distance.values(), default=0) + SOON_STEPS + 1
+    ordered = sorted(nodes.items(), key=lambda item: distance.get(item[0], unreachable))
+    return [(distance.get(node_id, unreachable), node) for node_id, node in ordered]
+
+
+async def chapter_assets(
+    db: AsyncSession, chapter_id: str, role: str = "PLAYER", from_node_id: str | None = None
+) -> dict:
+    """Every picture and sound the live version of a chapter can show or play, in the order
+    the reader will need them starting from `from_node_id` (the chapter's entry by default).
+    `soon` is the part needed within the next SOON_STEPS lines and choices down any branch:
+    the reader downloads that before the first line and the rest while the player reads.
+    Sprites cover every outfit variant of each expression used, because which outfit a
+    player wears is only known while playing."""
+    chapter, entry_node_id = await _get_playable_chapter(db, chapter_id, role)
+    rows = await db.scalars(
         select(PublishedNode).where(
             PublishedNode.chapter_id == chapter.id, PublishedNode.version == chapter.published_version
         )
     )
+    nodes = {str(row.node_id): row for row in rows}
+    start = from_node_id if from_node_id in nodes else entry_node_id
     characters = await loader.load_characters(db, chapter.season.story_id)
     images: list[str] = []
     audio: list[str] = []
-    for node in nodes:
+    soon_images: list[str] = []
+    soon_audio: list[str] = []
+    for steps, node in _reading_order(nodes, start):
         if getattr(node.type, "value", node.type) != "DIALOGUE":
             continue
         data = node.data or {}
-        images += [u for u in (data.get("backgroundImageUrl"), data.get("cgImageUrl")) if u]
+        node_images = [u for u in (data.get("backgroundImageUrl"), data.get("cgImageUrl")) if u]
         music = data.get("music") or {}
-        audio += [u for u in (music.get("url"), data.get("sfxUrl")) if u]
+        node_audio = [u for u in (music.get("url"), data.get("sfxUrl")) if u]
         for staged in data.get("staged") or []:
             sprites = (characters.get(str(staged.get("characterId"))) or {}).get("sprites") or {}
             expression = staged.get("sprite")
-            images += [
+            node_images += [
                 url
                 for key, url in sprites.items()
                 if url and (key == expression or key.endswith(f"_{expression}"))
             ]
-    return {"images": list(dict.fromkeys(images)), "audio": list(dict.fromkeys(audio))}
+        images += node_images
+        audio += node_audio
+        if steps <= SOON_STEPS:
+            soon_images += node_images
+            soon_audio += node_audio
+    return {
+        "images": list(dict.fromkeys(images)),
+        "audio": list(dict.fromkeys(audio)),
+        "soon": {"images": list(dict.fromkeys(soon_images)), "audio": list(dict.fromkeys(soon_audio))},
+    }
 
 
 async def advance(
