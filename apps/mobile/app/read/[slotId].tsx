@@ -5,7 +5,6 @@ import {
   Animated,
   AppState,
   Easing,
-  Image,
   Pressable,
   StyleSheet,
   Text,
@@ -27,12 +26,14 @@ import {
   type SkipMode,
   type ToolbarAction,
 } from "../../components/reader/ReaderToolbar";
+import { StageImage } from "../../components/reader/StageImage";
 import { StageSprite } from "../../components/reader/StageSprite";
 import { useTypewriter } from "../../components/reader/useTypewriter";
 import { apiRequest, ApiError } from "../../lib/api";
 import { audioEngine } from "../../lib/audio";
 import { costLabel, CURRENCY } from "../../lib/currency";
 import { isChapterPrepared, preloadChapter } from "../../lib/media-cache";
+import { prefetchImage } from "../../lib/stage-image";
 import { t } from "../../lib/locale";
 import { autoTapDelayMs, FAST_FORWARD, useReaderSettings } from "../../lib/reader-settings";
 import { colors, fonts, radius } from "../../lib/theme";
@@ -230,7 +231,7 @@ export default function ReadingScreen() {
     for (const url of upcoming) {
       if (prefetched.current.has(url)) continue;
       prefetched.current.add(url);
-      Image.prefetch(url).catch(() => prefetched.current.delete(url));
+      prefetchImage(url).catch(() => prefetched.current.delete(url));
     }
   }, [view]);
 
@@ -630,20 +631,14 @@ function CrossfadeImage({ uri, instant }: { uri: string | null; instant: boolean
   return (
     <>
       {shown ? (
-        <Animated.Image
-          source={{ uri: shown }}
-          style={[StyleSheet.absoluteFill, { opacity }]}
-          resizeMode="cover"
-        />
+        <Animated.View style={[StyleSheet.absoluteFill, { opacity }]} pointerEvents="none">
+          <StageImage uri={shown} fit="cover" />
+        </Animated.View>
       ) : null}
       {incoming ? (
-        <Animated.Image
-          source={{ uri: incoming }}
-          onLoad={onIncomingLoaded}
-          onError={onIncomingLoaded}
-          style={[StyleSheet.absoluteFill, { opacity: incomingOpacity }]}
-          resizeMode="cover"
-        />
+        <Animated.View style={[StyleSheet.absoluteFill, { opacity: incomingOpacity }]} pointerEvents="none">
+          <StageImage uri={incoming} fit="cover" onLoad={onIncomingLoaded} onError={onIncomingLoaded} />
+        </Animated.View>
       ) : null}
     </>
   );

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Animated, Easing, StyleSheet } from "react-native";
 
 import type { StagedCharacterView } from "../../lib/types";
+import { StageImage } from "./StageImage";
 
 const useNativeDriver = true;
 
@@ -77,14 +78,9 @@ export function StageSprite({
 
   if (!staged.spriteUrl) return null;
 
-
   return (
-    <Animated.Image
-      source={{ uri: staged.spriteUrl }}
-      resizeMode="contain"
-      onLoad={() => setLoadedUri(staged.spriteUrl)}
-      // A broken picture must not keep the character hidden for good.
-      onError={() => setLoadedUri(staged.spriteUrl)}
+    <Animated.View
+      pointerEvents="none"
       style={[
         styles.sprite,
         staged.position === "left" && styles.left,
@@ -100,7 +96,15 @@ export function StageSprite({
           ],
         },
       ]}
-    />
+    >
+      <StageImage
+        uri={staged.spriteUrl}
+        fit="contain"
+        onLoad={() => setLoadedUri(staged.spriteUrl)}
+        // A broken picture must not keep the character hidden for good.
+        onError={() => setLoadedUri(staged.spriteUrl)}
+      />
+    </Animated.View>
   );
 }
 

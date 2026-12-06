@@ -1,7 +1,7 @@
-import { Image } from "react-native";
 import type * as FileSystem from "expo-file-system";
 
 import { apiRequest } from "./api";
+import { prefetchImage } from "./stage-image";
 
 /** Downloads a whole chapter before its first line: every sprite, background and
  * illustration into the image cache, every track and sound effect onto the device. Without
@@ -58,7 +58,7 @@ export async function preloadChapter(
 ): Promise<void> {
   const assets = await apiRequest<ChapterAssets>(`/play/chapters/${chapterId}/assets`);
   const tasks: (() => Promise<unknown>)[] = [
-    ...assets.images.map((url) => () => Image.prefetch(url)),
+    ...assets.images.map((url) => () => prefetchImage(url)),
     ...assets.audio.map((url) => () => cacheAudio(url)),
   ];
   let done = 0;
