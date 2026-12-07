@@ -540,7 +540,7 @@ async def test_chapter_assets_list_the_live_versions_pictures_and_sounds(
 async def test_chapter_assets_come_in_reading_order_with_the_next_lines_marked_soon(
     api, client, make_user, make_chapter, db_session
 ):
-    from app.services.play_service import SOON_STEPS
+    from app.services.play_service import FIRST_STEPS, SOON_STEPS
 
     chapter = await make_chapter()
     b = StoryBuilder(db_session, chapter)
@@ -566,6 +566,10 @@ async def test_chapter_assets_come_in_reading_order_with_the_next_lines_marked_s
         assert f"bg/{name}0.jpg" in soon
         assert f"bg/{name}{SOON_STEPS - 2}.jpg" in soon
         assert f"bg/{name}{SOON_STEPS - 1}.jpg" not in soon
+    # The reader waits only for the first screens: the choice is step 1, then lines 0..FIRST_STEPS-2.
+    first = set(body["first"]["images"])
+    assert first == {f"bg/{name}{i}.jpg" for name in ("left", "right") for i in range(FIRST_STEPS - 1)}
+    assert body["first"]["audio"] == []
     # The full list is ordered by when it is needed: both branches' first lines come first.
     assert set(body["images"][:2]) == {"bg/left0.jpg", "bg/right0.jpg"}
     assert set(body["images"][-2:]) == {f"bg/left{SOON_STEPS + 4}.jpg", f"bg/right{SOON_STEPS + 4}.jpg"}

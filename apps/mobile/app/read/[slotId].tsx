@@ -180,9 +180,9 @@ export default function ReadingScreen() {
     [cameraPan, cameraZoom, dip, flash, pulse, shake],
   );
 
-  // Before the first line, what the next ~20 lines and choices show and play is downloaded,
-  // so characters appear on their own line and music starts with the scene; the rest of
-  // the chapter keeps downloading in the background while the player reads.
+  // Before the first line only the first couple of lines' pictures are downloaded; the next
+  // ~20 lines (music included) and then the rest of the chapter keep downloading in the
+  // background while the player reads, so characters appear on their own line.
   const [preparing, setPreparing] = useState<{ done: number; total: number; canSkip: boolean } | null>(null);
   const skipPreparing = useRef<(() => void) | null>(null);
   const prepare = useCallback(async (chapterId: string | null, fromNodeId: string | null) => {

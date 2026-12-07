@@ -4,17 +4,18 @@ import { apiRequest } from "./api";
 import { prefetchImage } from "./stage-image";
 
 /** Downloads a chapter's pictures and sounds ahead of the reader. Before the first line only
- * what the next ~20 lines and choices need (down every branch) is waited for; the rest of the
- * chapter keeps downloading in reading order while the player reads. Without it a
- * character's sprite started downloading on the very line that shows them, and music
- * streamed from the server while it played.
+ * the pictures of the first couple of lines are waited for; then what the next ~20 lines and
+ * choices need (down every branch, music included) downloads at once while the player
+ * reads, and after it the rest of the chapter in reading order. Without it a character's
+ * sprite started downloading on the very line that shows them, and music streamed from the
+ * server while it played.
  *
  * `expo-file-system` is a native module, loaded defensively like `expo-audio` (see
  * lib/audio.ts): without it audio simply keeps streaming. */
 
 type AssetList = { images: string[]; audio: string[] };
-/** `soon` is missing from servers older than the background download: then all is waited for. */
-type ChapterAssets = AssetList & { soon?: AssetList };
+/** Older servers lack `first` (then `soon` is waited for) or both (then everything is). */
+type ChapterAssets = AssetList & { soon?: AssetList; first?: AssetList };
 
 let fsModule: typeof FileSystem | null | undefined;
 function loadFs(): typeof FileSystem | null {
@@ -71,9 +72,9 @@ async function runAll(tasks: Task[], parallel: number, onDone?: () => void): Pro
   await Promise.all(Array.from({ length: Math.min(parallel, tasks.length) }, worker));
 }
 
-/** Resolves once what the next lines need (`fromNodeId` on, the chapter's start by default)
- * is downloaded, reporting progress over that part only; the rest of the chapter goes on
- * downloading in the background, nearest first. */
+/** Resolves once the first lines' pictures (`fromNodeId` on, the chapter's start by
+ * default) are downloaded, reporting progress over them only; the rest of the chapter goes
+ * on downloading in the background, nearest first. */
 export async function preloadChapter(
   chapterId: string,
   fromNodeId: string | null,
@@ -82,27 +83,37 @@ export async function preloadChapter(
   const query = fromNodeId ? `?from=${encodeURIComponent(fromNodeId)}` : "";
   const assets = await apiRequest<ChapterAssets>(`/play/chapters/${chapterId}/assets${query}`);
   const soon = assets.soon ?? assets;
-  const soonImages = new Set(soon.images);
-  const soonAudio = new Set(soon.audio);
-  const first: Task[] = [
-    ...soon.images.map((url) => () => prefetchImage(url, "disk")),
-    ...soon.audio.map((url) => () => cacheAudio(url)),
+  const first = assets.first ?? soon;
+  const started = new Set([...first.images, ...first.audio]);
+  const tasksFor = (list: AssetList): Task[] => {
+    const images = list.images.filter((url) => !started.has(url));
+    const audio = list.audio.filter((url) => !started.has(url));
+    for (const url of [...images, ...audio]) started.add(url);
+    return [
+      ...images.map((url) => () => prefetchImage(url, "disk")),
+      ...audio.map((url) => () => cacheAudio(url)),
+    ];
+  };
+  const firstTasks: Task[] = [
+    ...first.images.map((url) => () => prefetchImage(url, "disk")),
+    ...first.audio.map((url) => () => cacheAudio(url)),
   ];
   let done = 0;
-  onProgress(done, first.length);
-  await runAll(first, 4, () => onProgress(++done, first.length));
+  onProgress(done, firstTasks.length);
+  await runAll(firstTasks, 4, () => onProgress(++done, firstTasks.length));
   prepared.add(chapterId);
 
-  // The rest, in the order the story reaches it, two at a time so it does not compete much
-  // with what the current line needs. Everything here goes onto disk only: twenty lines of
+  // The next ~20 lines four at a time, as they are what the player reaches first; then the
+  // rest of the chapter two at a time so it competes less with the current line. Until a
+  // track is on disk it simply streams. Everything here goes onto disk only: twenty lines of
   // decoded sprites would be hundreds of megabytes, and iOS kills an app that holds that
   // much. The reader itself moves the next few beats into memory (view.preload).
   if (downloading.has(chapterId)) return;
-  const rest: Task[] = [
-    ...assets.images.filter((url) => !soonImages.has(url)).map((url) => () => prefetchImage(url, "disk")),
-    ...assets.audio.filter((url) => !soonAudio.has(url)).map((url) => () => cacheAudio(url)),
-  ];
-  if (rest.length === 0) return;
+  const next = tasksFor(soon);
+  const rest = tasksFor(assets);
+  if (next.length === 0 && rest.length === 0) return;
   downloading.add(chapterId);
-  void runAll(rest, 2).finally(() => downloading.delete(chapterId));
+  void runAll(next, 4)
+    .then(() => runAll(rest, 2))
+    .finally(() => downloading.delete(chapterId));
 }

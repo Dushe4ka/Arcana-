@@ -130,6 +130,8 @@ async def start_chapter(
 # How many lines and choices ahead of the reader are downloaded before reading starts; the
 # rest of the chapter keeps downloading in the background while the player reads.
 SOON_STEPS = 20
+# What the very first screens show: the only part the reader waits for before starting.
+FIRST_STEPS = 2
 
 
 def _published_successors(node: PublishedNode) -> list[str]:
@@ -174,7 +176,9 @@ async def chapter_assets(
     """Every picture and sound the live version of a chapter can show or play, in the order
     the reader will need them starting from `from_node_id` (the chapter's entry by default).
     `soon` is the part needed within the next SOON_STEPS lines and choices down any branch:
-    the reader downloads that before the first line and the rest while the player reads.
+    the reader downloads that first and the rest while the player reads. `first` holds just
+    the pictures of the first FIRST_STEPS lines - the reader waits for those alone; music
+    streams until its download is done.
     Sprites cover every outfit variant of each expression used, because which outfit a
     player wears is only known while playing."""
     chapter, entry_node_id = await _get_playable_chapter(db, chapter_id, role)
@@ -190,6 +194,7 @@ async def chapter_assets(
     audio: list[str] = []
     soon_images: list[str] = []
     soon_audio: list[str] = []
+    first_images: list[str] = []
     for steps, node in _reading_order(nodes, start):
         if getattr(node.type, "value", node.type) != "DIALOGUE":
             continue
@@ -207,6 +212,8 @@ async def chapter_assets(
             ]
         images += node_images
         audio += node_audio
+        if steps <= FIRST_STEPS:
+            first_images += node_images
         if steps <= SOON_STEPS:
             soon_images += node_images
             soon_audio += node_audio
@@ -214,6 +221,7 @@ async def chapter_assets(
         "images": list(dict.fromkeys(images)),
         "audio": list(dict.fromkeys(audio)),
         "soon": {"images": list(dict.fromkeys(soon_images)), "audio": list(dict.fromkeys(soon_audio))},
+        "first": {"images": list(dict.fromkeys(first_images)), "audio": []},
     }
 
 
